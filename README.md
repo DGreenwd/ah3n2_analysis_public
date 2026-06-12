@@ -2,14 +2,6 @@
 
 Data and analysis scripts for Harvey et al. (2026), eBioMedicine, 129:106332. [DOI: 10.1016/j.ebiom.2026.106332](https://doi.org/10.1016/j.ebiom.2026.106332).
 
-## Reproducible container environment
-
-This repository uses a Slurm-aware container launcher `rstudio` to provide a reproducible R/Bioconductor analysis environment. Container execution is supported through Docker or Singularity/Apptainer, with configuration managed through layered `.env` files. The environment pins software versions, manages R dependencies through `renv`, supports Python tooling through `uv`, and provides optional RStudio/Jupyter/Shiny access on HPC systems.
-
-`.env` defines the shared reproducible container environment, including software versions, container images, project paths, and default runtime configuration used across systems.
-
-`.env.local` contains system specific overrides for the container environment, such as HPC modules, storage locations, and cache directories that should be modified for your system. 
-
 ## Repository structure
 
 ```text
@@ -45,3 +37,11 @@ ah3n2_analysis_public/
     ├── global_utils.R
     └── helper_functions.R
 ```
+
+## Reproducible container environment
+
+This repository uses a container launcher `./rstudio` to provide a reproducible R/Bioconductor analysis environment. Container execution is supported through Docker or Singularity/Apptainer and is configured with `.env` and `.env.local` files. R dependencies are managed through `renv`.
+
+- `rstudio` is a SLURM job submission script 
+- `.env` defines the shared reproducible container environment, including software versions, container images, project paths, and default runtime configuration used across systems.
+- `.env.local` contains system specific overrides for the container environment, such as HPC modules, storage locations, and cache directories that should be modified for your system. 
