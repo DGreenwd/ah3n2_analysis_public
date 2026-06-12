@@ -1,0 +1,394 @@
+---
+title: "A/H3N2 Antigenic Cartography - Ferret MN Sera"
+format:
+  html:
+    toc: true
+    number-sections: true
+    page-layout: full
+date: today
+embed-resources: True
+editor: source
+knitr:
+  opts_knit:
+    root.dir: ..
+execute:
+  cache: false
+  echo: false
+  warning: false
+  error: false
+  knitr:
+    opts_chunk:
+      dpi: 300     
+      fig.retina: 2           
+      dev: "svg"              
+      fig.align: "center"    
+      fig.show: "hold"      
+---
+
+<!-- # Load Packages and Set Plotting Parameters -->
+```{r}
+#------------------------------------------------------------------------------#
+# A/H3N2 Antigenic Cartography - MicroNeutralisation Ferret Data 
+#
+# CC-BY-4.0
+#------------------------------------------------------------------------------#
+# Load the required packages 
+library(Racmacs)
+library(knitr)
+library(tidyverse)
+library(seqinr)
+library(dplyr)
+library(rstatix)
+library(rlang)
+library(purrr)
+library(gtsummary)
+
+#------------------------------------------------------------------------------#
+## Source functions and parameters from external files
+#------------------------------------------------------------------------------#
+
+source("utils/AC_utils.R")
+source("utils/AC_MN_parameters.R")
+source("utils/AC_config.R")
+
+#------------------------------------------------------------------------------#
+## Set plotting parameters 
+#------------------------------------------------------------------------------#
+
+# Plot parameters
+# Size used for axis text
+axis_text_sz <- 18
+# Size used for axis title and strip text 
+axis_title_sz <- 22
+# Size used for stat_pvalue_manual
+stat_p_sz <- 8
+
+#set ggplot2 theme
+theme_set(theme_bw() + 
+            theme(strip.background.x = element_blank()))
+
+# set Racmacs option to run on parallel cores
+options(RacOptimizer.num_cores = parallel::detectCores())
+```
+
+
+<!-- # Load Datasets  -->
+```{r}
+# load ferret titer data from assay data directory
+ferret_nab <- read_csv("data/ferret_nab/AH3N2_ferret_nab_lod_280526.csv", show_col_types=F)
+
+# drop the index
+ferret_nab <- ferret_nab %>% select(-1)  
+```
+
+## Ferret Antigenic Map 
+Microneutralisation data for 7 A/H3N2 strains across 5 ferret serum samples have been used to generate an antigenic map. For neutralisation values below the limit of detection (40), to be compatible with RacMacs these values have been replaced in the raw data with the string '<40' prior to loading into the script. For plotting AC maps, A/H3N2 Strains have been coloured by subclade, with strains part of the same subclade annotated by shape. 
+```{r}
+#| label: antigenic_cartography_ferret_MN_map
+#| fig-cap: "Antigenic Cartography for Ferret Micro-Neutralisation of A/H3N2 variants. Strains are coloured by subclade."
+#| fig-align: center
+#| fig-height: 8
+#| fig-width: 8 
+
+# set seed to make AC map reproducible 
+set.seed(100) 
+
+# set the parameters for the AC map 
+map <- make.acmap(ferret_nab,
+                  ag_names = rownames(ferret_nab),
+                  sr_names = colnames(ferret_nab),
+                  number_of_dimensions = 2,
+                  number_of_optimizations = 100)
+
+# set the naming, shape, size a colour parameters for the AC plotting 
+agGroups(map) <- agNames(map)
+srGroups(map) <- srNames(map)
+srSize(map) <- 8
+agSize(map) <- 12 
+
+agFill(map) <- AG_colors[agGroups(map)]
+agShape(map) <- AG_shapes[agGroups(map)] 
+srShape(map) <- SR_shapes[srGroups(map)]
+srOutline(map) <- SR_colors[srGroups(map)]
+
+# set out coordinate system for plotting the legends (clade and antigen) on the AC Map 
+usr <- par("usr")
+x_range <- diff(usr[1:2])
+new_xlim <- c(usr[1] - 4.7, usr[2] + 5.2)
+
+plot(map,   
+     xlim = new_xlim,
+     point_shapes = shape_vec, 
+     plot_labels = F,
+     plot_stress = TRUE,
+     show_legend = FALSE)
+
+# First legend: A/H3N2 Antigens 
+legend(
+  x = usr[2] - 0.58,
+  y = usr[3] + 0.10,
+  legend = names(AG_colors),
+  pt.bg = AG_colors,
+  pch = AG_shapes_plot,
+  pt.cex = 1.8,
+  cex = 0.7,
+  ncol = 2,
+  bty = "n",
+  xpd = TRUE,
+  x.intersp = 1.5,
+  y.intersp = 1.5
+)
+
+# Second legend: A/H3N2 Clades 
+legend(
+  x = usr[1] - 0.06,
+  y = usr[4] + 0.2,   # shift above the first legend
+  legend = clade,
+  pt.bg = clade_colours,
+  pch = 22,            
+  pt.cex = 1.8,
+  cex = 0.7,
+  ncol = 1,
+  bty = "n",
+  xpd = TRUE,
+  x.intersp = 1.5
+  #y.intersp = 1.5
+)
+```
+
+## Quality Control Steps for Ferret AC Map 
+### Optimisation Check
+To check the number of optimisations (100) used in the original map is suitable, map stress is plotted using a procrustes map between an antigenic map created from 50 optimistaions and 10,000 optimisations. In this case, due to a smaller, low-dimensional dataset, the AC map solution converges at a low number of optimisations. 
+```{r}
+# recreate the ferret AC map with 50 optimisations
+map_op_50 = Racmacs::optimizeMap(
+  map,
+  number_of_dimensions = 2,
+  number_of_optimizations = 50
+  )
+
+# recreate the ferret AC map with 10000 optimisations
+map_op_10000 = Racmacs::optimizeMap(
+  map,
+  number_of_dimensions = 2,
+  number_of_optimizations = 10000
+  )
+
+# plot the procrustes visualisation of shape change between two aligned map configurations
+plot(procrustesMap(map_op_50, map_op_10000))
+
+```
+
+## Compare the raw titer data to the titers determine from the AC map
+The map can then be used to get back to the original titer values to see if antigenic distance represents the measured titers. In the case where the map accurately represents raw titer values, plotting measured against titers fitted by the map should be a linear relationship.
+```{r}
+# determine the fitted titers from the map 
+fitted_titers = getFittedTiters(map)
+
+# plot the fitted titers against the raw titer data 
+ggplot(fitted_titers) +
+  geom_abline(
+    intercept = 0 ,
+    slope = ,
+    linetype = "dashed",
+    color = "black"
+  ) +
+  geom_point(
+    aes(
+      x = fitted_titer,
+      y = measured_titer,
+      ),
+    alpha = 0.7
+  ) +
+  scale_y_continuous(
+    labels = c("<40", 10*2**(2:11)),
+    breaks = c(1:11),
+    limits = c(0.5, 11),
+    name = "Measured titers"
+  ) +
+  scale_x_continuous(
+    labels = c("<40", 10*2**(2:11)),
+    breaks = c(1:11),
+    limits = c(0.5, 11),
+    name = "Fitted titers"
+  ) +
+  theme(
+    axis.text.x = element_text(angle = 30, hjust = 1),
+    plot.title = element_text(size = 8),
+    axis.title = element_text(size = 8),
+    axis.text = element_text(size = 7)
+  )
+
+# determine the standard deviation of the residuals of measured and fitted titers 
+sd_resids <- sd(fitted_titers$measured_titer - fitted_titers$fitted_titer)
+print(paste0("Standard deviation of the residuals between measured and fitted titers:", round(sd_resids, 2)))
+```
+
+
+## Compare 2D and 3D Map
+The 2D and 3D plots can be compared directly to assess if the antigens in the 3D map are mostly arranged in a 2D plane. This investigates whether a 2D map reduces the titer data into too few dimensions to represent the relationships between antigens-serum pairs.
+```{r}
+#| label: fig-figure-7
+#| fig-cap: "Ferret Antigenic Map - 2D vs 3D Antigenic Map"
+#| fig-align: center
+#| fig-height: 8
+#| fig-width: 8
+
+# Optimise the original map to 3D 
+map_3d = optimizeMap(
+  map,
+  number_of_dimensions = 3,
+  number_of_optimizations = 100
+  )
+
+# compare the difference between the 3D map and 2D map 
+Racmacs::view(
+  procrustesMap(
+    map_3d,
+    map,
+    sera = FALSE)
+  )
+```
+
+## Triangulate Positions of Antigens and Sera
+Take in consideration the uncertainty of the positions of the antigens on the map. This assesses how flexible the position of an antigen is, by visualising the set of positions an antigen can occupy without substantially increasing the stress of the map.
+```{r}
+#| label: triangulated_antigen_postitions_ferret_MN_map
+#| fig-cap: "Ferret Antigenic Map - Triangulated blobs for A/H3N2 strains."
+#| fig-align: center
+#| fig-height: 8
+#| fig-width: 8
+
+AG_shapes_plot <-c("A/DistrictOfColumbia/27/2023" = 21,
+                   "A/Catalonia/NSVH102423723/2024" = 21,
+                   "A/Netherlands/10685/2024" = 21,
+                   "A/Norway/9603/2025" = 21,
+                   "A/Norway/8765/2025" = 21,
+                   "A/Switzerland/47775/2024" = 21,
+                   "A/Valladolid/1187/2025" = 21)
+
+# set the figure and legend parameters
+usr <- par("usr")
+x_range <- diff(usr[1:2])
+new_xlim <- c(usr[1] - 4.7, usr[2] + 5.7)
+
+## Plot the triangulation 
+plot(
+  plot_labels = FALSE,
+  xlim = new_xlim,
+  triangulationBlobs(
+    map,
+    grid_spacing = 0.05,
+    stress_lim = 2,
+    sera = T
+    )
+  )
+
+## bootstrap the map 
+bs_map_op_1000 = bootstrapMap(
+  map,
+  method = "noisy",
+  bootstrap_repeats = 1000,
+  optimizations_per_repeat = 100,
+  ag_noise_sd = 0,
+  titer_noise_sd = 0.7
+  )
+
+# 
+bb_map_op_1000 = bootstrapBlobs(
+  bs_map_op_1000,
+  conf.level = 0.68,
+  gridspacing = 0.05
+)
+
+usr <- par("usr")
+
+# First legend: A/H3N2 Antigens 
+legend(
+  x = usr[2] - 0.58,
+  y = usr[3] + 0.10,
+  legend = names(AG_colors),
+  pt.bg = AG_colors,
+  pch = AG_shapes_plot,
+  pt.cex = 1.8,
+  cex = 0.7,
+  ncol = 2,
+  bty = "n",
+  xpd = TRUE,
+  x.intersp = 1.5,
+  y.intersp = 1.5
+)
+
+# Second legend: A/H3N2 Clades 
+legend(
+  x = usr[1] - 0.06,
+  y = usr[4] + 0.2,   # shift above the first legend
+  legend = clade,
+  pt.bg = clade_colours,
+  pch = 22,            
+  pt.cex = 1.8,
+  cex = 0.7,
+  ncol = 1,
+  bty = "n",
+  xpd = TRUE,
+  x.intersp = 1.5
+  #y.intersp = 1.5
+)
+```
+
+## Bootstrap the serum samples to account for randomness in titer values 
+Bootstrap to assess the uncertainty of the random variation associated with the titer values of a antigen-serum pair. Adding random noise to the titer values and producing repeated maps, facilitates assessment of the distribution of the position of the antigens across a noisier dataset.
+```{r}
+#| label: bootstrapped_antigen_postitions_ferret_MN_map
+#| fig-cap: "Ferret Antigenic Map - Bootstrapped serum positions for each A/H3N2 variant"
+#| fig-align: center
+#| fig-height: 8
+#| fig-width: 8
+srOpacity(bb_map_op_1000) = 0.5
+
+# set the figure and legend parameters
+usr <- par("usr")
+x_range <- diff(usr[1:2])
+y_range <- diff(usr[3:4])
+new_xlim <- c(usr[1] - 4.7, usr[2] + 6.0)
+new_ylim <- c(usr[3] - 4.0, usr[4] + 3.0)
+
+plot(
+  bb_map_op_1000,
+  plot_labels = F,
+  plot_sr = T,
+  xlim = new_xlim,
+  y_lim = new_ylim
+)
+
+# First legend: A/H3N2 Antigens 
+legend(
+  x = usr[2] - 0.58,
+  y = usr[3] + 0.10,
+  legend = names(AG_colors),
+  pt.bg = AG_colors,
+  pch = AG_shapes_plot,
+  pt.cex = 1.8,
+  cex = 0.7,
+  ncol = 2,
+  bty = "n",
+  xpd = TRUE,
+  x.intersp = 1.5,
+  y.intersp = 1.5
+)
+
+# Second legend: A/H3N2 Clades 
+legend(
+  x = usr[1] - 0.06,
+  y = usr[4] + 0.2,   # shift above the first legend
+  legend = clade,
+  pt.bg = clade_colours,
+  pch = 22,            
+  pt.cex = 1.8,
+  cex = 0.7,
+  ncol = 1,
+  bty = "n",
+  xpd = TRUE,
+  x.intersp = 1.5
+)
+```

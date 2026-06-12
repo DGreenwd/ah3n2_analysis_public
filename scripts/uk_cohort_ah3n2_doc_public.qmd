@@ -1,0 +1,1281 @@
+---
+title: "Assessment of human immunity to A/H3N2 influenza subclade K during 2025 emergence"
+format:
+  docx:
+    reference-doc: "../ref/custom-reference-doc.docx"   
+date: today
+embed-resources: True
+editor: source
+knitr:
+  opts_knit:
+    root.dir: ".."
+execute:
+  cache: false
+  echo: false
+  warning: false
+  error: false
+  knitr:
+    opts_chunk:
+      dpi: 300     
+      dev: "svg"              
+      fig.align: "center"    
+      fig.show: "hold"        # group multiple panels together?
+crossref:
+  custom:
+    - kind: float
+      key: suppfig
+      latex-env: suppfig
+      reference-prefix: Figure S
+      space-before-numbering: false
+      latex-list-of-description: Supplementary Figure
+    - kind: float
+      key: supptbl
+      latex-env: supptbl
+      reference-prefix: Table S
+      space-before-numbering: false
+      latex-list-of-description: Supplementary Table
+---
+
+<!-- # Load Packages and Set Plotting Parameters -->
+
+```{r}
+#--------------------------------------------------------------------#
+# Authors:
+# Ceilidh Welsh and David Greenwood 
+# ceilidh.welsh@crick.ac.uk | david.greenwood@crick.acuk
+#
+# data: Legacy study team | World Influenza Centre | UKHSA | Norwegian Institute of Public Health
+#
+# CC-BY-4.0
+#------------------------------------------------------------------------------#
+library(dplyr)
+library(rstatix)
+library(rlang)
+library(purrr)
+library(patchwork)
+
+#------------------------------------------------------------------------------#
+## Source functions ####
+#------------------------------------------------------------------------------#
+source("utils/global_utils.R")
+source("utils/helper_functions.R")
+source("utils/functions_for_bootstrapping_unpaired_FC.R")
+
+#------------------------------------------------------------------------------#
+## Set plotting parameters #### 
+#------------------------------------------------------------------------------#
+
+# Plot parameters
+# Size used for axis text
+axis_text_sz <- 18
+# Size used for axis title and strip text 
+axis_title_sz <- 22
+# Size used for stat_pvalue_manual
+stat_p_sz <- 8
+
+## Order and exact format of variant names in MN data 
+strainOrder_mn <- global_params$variant_names_parsed
+
+## Order and exact format of the variant names in the HAI data 
+strainOrder_hai <- global_params$variant_names_hai
+
+# label name of strains in order
+strainLabel <- global_params$strainLabels
+
+manual.pal <- 
+  c(
+    "#CC79A7",  # "A/Croatia/\n10136RV/2023"    
+    "#CC79A7",  # "A/DistrictOf\nColumbia/27/2023"  
+    "#CC79A7", # "A/Catalonia/NSVH\n102423723/2024"
+    "#009E73", # "A/Netherlands/\n10685/2024" 
+    "#0072B2", # "A/Valladolid/\n1187/2025"
+    "#E69F00", # "A/Switzerland/\n47775/2024"
+    "#F0E442", # "A/Norway/\n8765/2025"
+    "#0072B2"  # "A/Norway/\n9603/2025"
+  )
+
+names(manual.pal) = strainLabel
+
+export_res = F
+
+# define list for saving figures
+res_list <- list() 
+
+# Data
+load("data/public_ah3n2_data_2026-06-08.RData")
+
+```
+
+```{r}
+clade_info <- read.csv("data/variant_clade_info.csv")
+clade_info$variant_label <- gsub("\\\\n", "\n", clade_info$variant_label)
+clade_info$variant_label <- factor(clade_info$variant_label)
+clade_info$summary <- factor(clade_info$summary,levels = unique(clade_info$summary),ordered = T)
+
+```
+
+<!-- # Pre process variant names and factor levels   -->
+
+```{r}
+### HAI data 
+hai_public <- 
+  hai_public %>% 
+  mutate(group = factor(group,level=c("pre","post")))
+
+hai_public <- hai_public %>%
+  mutate(variant = factor(
+    variant_hai,
+    levels = strainOrder_hai,
+    labels = strainLabel
+  )) %>% 
+  left_join(.,clade_info %>% select(variant_label,summary),by = c("variant"="variant_label"))
+```
+
+
+```{r}
+### MN data 
+nabs_public <- 
+  nabs_public %>%
+  mutate(
+    variant = factor(variant, levels = strainOrder_mn, labels = strainLabel)
+  ) %>% 
+  mutate(ic50 = as.numeric(ic50))
+
+## change the dates of the last vaccines to binary categorical columns for Table 1
+nabs_public <- nabs_public %>%
+  left_join(.,clade_info %>% select(variant_label,summary),by = c("variant"="variant_label"))
+
+```
+
+```{r}
+### NIPH data 
+
+niph_public <- 
+  niph_public %>%
+  mutate(
+    variant = factor(variant, levels = strainOrder_mn, labels = strainLabel)
+  )
+## change the dates of the last vaccines to binary categorical columns for Table 1
+niph_public <- niph_public %>%
+  mutate(study = case_when(study == "NIPH" & group == "post" ~ "NIPH (Immunised)",
+                           study == "NIPH" & group == "pre" ~ "NIPH (residual)")) %>% 
+  left_join(.,clade_info %>% select(variant_label,summary),by = c("variant"="variant_label"))
+
+```
+
+# Results
+
+## Strains and Cohorts
+
+```{r}
+#| label: tbl-tbl1-cohort
+#| tbl-cap: "Demographics of included participants"
+#| warning: false
+#| echo: false
+#| eval: false
+tbl1 <- 
+  nabs_public %>%
+  bind_rows(.,niph_public) %>%
+  group_by(elig_study_id) %>%
+  slice_head() %>%
+  ungroup() %>%
+  dplyr::select(elig_study_id, 
+                study, 
+                group,
+                age_group,
+                age_group_consensus) %>%
+  group_by(study) %>%
+  tbl_summary(by = study,
+              include = c(
+                #age, 
+                age_group, 
+                age_group_consensus,
+                #sex, 
+                #w2425,
+                #w2526
+                ),
+              type = list(
+                #age ~ "continuous",
+                age_group ~ "categorical",
+                age_group_consensus ~ "categorical"#,
+                #sex ~ "dichotomous",
+                #w2425 ~ "dichotomous",
+                #w2526 ~ "dichotomous"
+              ),
+              missing = "ifany",
+              label = list(
+                #age = "Age",
+                #sex ~ "Sex (Female)",
+                age_group ~ "Age Group (right closed)",
+                age_group_consensus ~ "Age Group (left closed)" #,
+                #w2425 ~ "Influenza vaccine (Northern Hemisphere 2024/5)",
+                #w2526 ~ "Influenza vaccine (Northern Hemisphere 2025/6)"
+              ),
+              #value = list(sex ~ "Female"),
+              statistic = list(
+                all_continuous() ~ c("{median} [{p25}-{p75}]"),
+                all_continuous2() ~ c("{median} [{p25}-{p75}]", "{min}-{max}")
+              ))
+
+tbl1
+```
+{{< pagebreak >}}
+
+```{r}
+#| label: tbl-tbl2-viruses
+#| tbl-cap: "Summary of viruses used in the analysis"
+
+knitr::kable(clade_info %>% 
+  mutate(variant = gsub("H3N2/","",variant),
+         variant = gsub("/H3N2$","/2023",variant)) %>% 
+  #filter(grepl("Croatia",variant)==F) %>% 
+  select(variant,summary,additional_ha_substitutions) %>% 
+  rename("H3N2 viruses evaluated"=variant,
+         "Clade"=summary,
+         "Additional HA substitutions" = additional_ha_substitutions))
+
+```
+{{< pagebreak >}}
+
+
+## Comparison of neutralising antibody titres against emergent Influenza A/H3N2 pre and post 2025/6 Northern Hemisphere Trivalent egg-based Influenza vaccine 
+
+<!-- # MN data  -->
+
+```{r}
+
+df <- nabs_public %>%
+  mutate(ic50=as.numeric(ic50)) %>% 
+  filter(study == "WIC") %>% 
+  mutate(group = factor(group, levels = c("pre", "post"))) %>% 
+  select(elig_study_id, variant, ic50, group) %>% 
+  # Ensure paired (built into stats function, not yet plot function)
+  filter(!is.na(ic50)) %>% 
+  group_by(elig_study_id,variant) %>% 
+  filter(n()==2) %>% 
+  ungroup() %>% 
+  # Add clade summary
+  left_join(.,clade_info,by = c("variant"="variant_label"))
+
+# perform wilcoxon signed-rank test
+stats_test <-  perform_statistical_test(df, group, ic50, variant, paired_test = TRUE)
+
+# build plot annotation
+stat_test <-
+  build_plot_annotation(stats_test, x_var = study, stratify_by = variant)
+
+# add clade info...
+stat_test$plot_annotation <- stat_test$plot_annotation  %>% 
+  # Add clade summary
+  left_join(.,clade_info,by = c("variant"="variant_label"))
+
+gg <- plot_violin_with_stats(paired = T,
+  df = df,
+  x_var = group,
+  pvalue_label = "p.lab",
+  axis_title_x = "Sampling Relative to Influenza Vaccination 25/26 Season\n(Northern Hemisphere)",
+  y_var = ic50,
+  colour_var = variant,
+  facet_var = variant,
+  df_stats = stat_test$plot_annotation,
+  manual_pal = manual.pal,
+  upper_floor = 2,
+  axis_text_sz = 29,
+  axis_title_sz = 34,
+  strip_text_sz = 28,
+  stat_pvalue_sz = 4
+)
+
+gg <- gg+  ggh4x::facet_nested(. ~ summary+variant)
+
+
+# FC
+res <- lapply(strainLabel[strainLabel%in%df$variant], function(v) paired_FC(
+  df,
+  group_var = "group",
+  num = "post",
+  denom = "pre",
+  y = "ic50",
+  variant = v,
+  rpts = 100,
+  seed_no = 10
+))
+
+# combine into one data frame
+res <- do.call(rbind, res)  %>% 
+  # Add clade summary
+  left_join(.,clade_info %>% select(variant_label,summary),by = c("variant"="variant_label")) %>% 
+  relocate(summary,.after = variant)
+res_list[["fig2b_wic_mn"]] <- list(gg= gg, stats_test = stat_test, res= res)
+
+```
+
+<!-- # HAI data -->
+
+```{r}
+#| label: hai-pre-post-analysis
+
+gg <-
+  
+  hai_public %>%
+  
+  mutate(hai_titre = as.numeric(hai)) %>%
+  mutate(hai_titre = case_when(hai_titre == 0 ~ 2.5,
+                               TRUE ~ hai_titre)) %>%
+  ggplot(aes(
+    x = group,
+    y = hai_titre,
+    group = elig_study_id,
+    col = variant
+  )) +
+  
+  scale_y_continuous(
+    trans = "log2",
+    breaks = c(2.5, 16, 128, 1024),
+    labels = c("<10", "16", "128", "1024"),
+    minor_breaks = c(32, 64, 256, 512),
+    expand = c(0.05, 1.5),
+    name = "HAI"
+  ) +
+  
+  geom_point(
+    shape = global_params$hai_shape,
+    alpha = global_params$alpha,
+    position = global_params$pd,
+    show.legend = FALSE
+  ) +
+  
+  scale_color_manual(values = manual.pal, drop = T)+
+  
+  ggh4x::facet_nested(. ~ summary+variant) +
+  #facet_grid(. ~ variant) +
+  stat_summary(
+    aes(group = NULL),
+    col = "black",
+    fun = function(z) {
+      2 ^ mean(log2(z))
+    },
+    shape = 4
+  ) +
+  #theme_bw(base_size = basesize) +
+  labs(x = "Sampling Relative to Influenza Vaccination 25/26 Season\n(Northern Hemisphere)") +
+  #theme(panel.grid.major.x = element_blank())
+  theme_bw() +
+  theme(
+    axis.text.y = element_text(size = global_params$axis_text_sz / ggplot2::.pt),
+    
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      size = global_params$axis_text_sz / ggplot2::.pt
+    ),
+    
+    axis.title = element_text(size = global_params$axis_title_sz / ggplot2::.pt),
+    
+    strip.text = element_text(face = "bold",
+                              size = global_params$strip_text_sz / ggplot2::.pt),
+    
+    #strip.clip = "off",
+    
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    strip.background = element_blank(),
+    legend.position = "none",
+    plot.tag.position = c(0, 0.95),
+    plot.tag = element_text(face = "bold"),
+    plot.margin = margin(3, 0.5, 3, 3), # top, right, bottom, left in 'pt'
+      
+      
+     panel.spacing.x = unit(0.3, "lines"),
+     panel.spacing.y = unit(0.8, "lines")
+  )
+
+
+## calculate stats ##
+panel_hai_p <- hai_public %>%
+  mutate(hai_titre = as.numeric(hai)) %>%
+  mutate(hai_titre = case_when(hai_titre == 0 ~ 2.5,
+                               TRUE ~ hai_titre)) %>%
+  ## 8 viruses and 2 timepoints, so a complete case has 16 rows ##
+  ## use complete cases so can performed paired stats ##
+  group_by(elig_study_id) %>%
+  filter(n() == 16) %>%
+  ungroup() %>%
+  group_by(variant) %>%
+  arrange(elig_study_id, .by_group = T) %>%
+  rstatix::pairwise_wilcox_test(hai_titre ~ group,
+                                p.adjust.method = "none",
+                                paired = TRUE) 
+
+## Medians 
+median_titre <- hai_public %>%
+  mutate(hai_titre = as.numeric(hai)) %>%
+  mutate(hai_titre = case_when(hai_titre == 0 ~ 2.5,
+                               TRUE ~ hai_titre)) %>%
+  ## 8 viruses and 2 timepoints, so a complete case has 16 rows ##
+  ## use complete cases so can performed paired stats ##
+  group_by(elig_study_id) %>%
+  filter(n() == 16) %>%
+  ungroup() %>%
+  group_by(variant,group) %>%
+  summarise(median = median(hai_titre),
+            gmt = 2 ^ mean(log2(hai_titre)),
+            gsd = 2 ^ (sd(log2(hai_titre)))) %>% 
+  pivot_wider(id_cols = variant,
+              names_from = group,
+              values_from = c(median,gmt,gsd)) %>% 
+  rename(
+    "Median HAI pre-vaccine" = median_pre,
+    "Median HAI post-vaccine" = median_post,
+    "GMT pre-vaccine (HAI)" = gmt_pre,
+    "GMT post-vaccine (HAI)" = gmt_post,
+    "Geometric SD pre-vaccine" = gsd_pre,
+    "Geometric SD post-vaccine" = gsd_post)
+
+
+## ready stats to add to plot ##
+panel_hai_p <- panel_hai_p %>%
+  ## round P values for plotting ##
+  mutate(
+    p_label = format(round(p, 3), nsmall = 3),
+    p_label = gsub("0.000", "<0.001", p_label)
+  ) %>%
+  mutate(p_label = str_replace(p_label, pattern = "e", replacement = "×10<sup>")) %>%
+  mutate(p_label = str_replace(p_label, pattern = "-0", replacement = "-")) %>%
+  ## add x and y coordinates ##
+  rstatix::add_x_position() %>%
+  mutate(y.position = 12) %>%
+  ## calculate middle of bracket ##
+  mutate(x = xmin + (xmax - xmin) / 2) %>% 
+  left_join(.,clade_info,by = c("variant"="variant_label"))
+
+gg <- gg + ggpubr::stat_pvalue_manual(
+  panel_hai_p,
+  label = "p_label",
+  y.position = "y.position",
+  # can also be numeric or a column
+  tip.length = 0.01,
+  step.increase = 0.08,
+  step.group.by = "variant",
+  # the x-axis grouping
+  facet.by = "variant",
+  # ensures p-values are applied per facet
+  size = 4
+)
+
+## Calculate per person FC for each strain for either assay ##
+FC <- hai_public %>%
+  mutate(hai_titre = as.numeric(hai)) %>%
+  group_by(variant, elig_study_id) %>%
+  arrange(group, .by_group = TRUE) %>%
+  mutate(hai_titre = case_when(hai_titre < 10 ~ 10,
+                               TRUE ~ hai_titre)) %>%
+  summarise(FC_hai = log2(hai_titre[2] / hai_titre[1])) %>%
+  mutate(variant = factor(variant))
+
+
+##
+reps <- 1000 ## do 1000 reps for bootstrapped median FCs
+
+## Next, do bias corrected bootstrapped for for each variant with HAI ##
+FC_hai_point_est <- tibble(variant = levels(FC$variant))
+FC_hai_ci_est <- tibble(variant = levels(FC$variant))
+
+for(i in 1:nlevels(FC$variant)) {
+  FC_hai_point_est$median[[i]] <- FC %>%
+  filter(variant == levels(variant)[i]) %>%
+  specify(response = FC_hai) %>%
+  #hypothesize(null = "paired independence") %>%
+  calculate(stat = "mean", na.rm = TRUE)
+}
+
+FC_hai_point_est <- FC_hai_point_est %>% unnest()
+
+for(i in 1:nlevels(FC$variant)) {
+  
+  set.seed(100)
+  
+  FC_hai_ci_est$ci[[i]] <- FC %>%
+  filter(variant == levels(variant)[i]) %>%
+  specify(response = FC_hai) %>%
+    hypothesize(null = "paired independence") %>%
+    generate(reps = reps, type = "bootstrap") %>%
+  calculate(stat = "mean", na.rm = TRUE) %>%
+    get_ci(level = 0.95, point_estimate = FC_hai_point_est$stat[i], 
+           type = "bias-corrected")
+}
+
+FC_hai_ci_est <- FC_hai_ci_est %>% unnest()
+
+FC_hai <- left_join(FC_hai_point_est, FC_hai_ci_est)
+
+## anti-log ##
+FC_hai <- FC_hai %>% mutate(across(is.numeric, ~ 2^(.x))) %>% mutate(interval = "[post/pre]")
+
+
+## Format for plotting 
+FC_hai <- 
+FC_hai %>% 
+  
+  # Add median and p vals 
+  left_join(.,median_titre) %>% 
+  left_join(.,panel_hai_p %>% select(variant,p,p_label)) %>% 
+
+  # Colnames for table
+  rename(variant = variant, 
+         "Paired Fold Change [post/pre]"=stat,
+         "95% CI lower" = lower_ci, 
+         "95% CI upper" = upper_ci)  %>% 
+  # Add clade summary
+  left_join(.,clade_info %>% select(variant =variant_label,summary)) %>% 
+  relocate(summary,.after = variant) %>% 
+  
+    # Tidy variant names
+   mutate(variant = factor(variant,
+                           levels=global_params$strainLabels,
+                           labels=gsub("\n","",global_params$strainLabels)))
+  
+# combine stat output 
+res_list[["fig2a_wic_hai"]] <- list(gg = gg, 
+                                    stat_test = list(wilcoxon_test = panel_hai_p,
+                                                     median_titre = median_titre), 
+                                    res = FC_hai)
+
+```
+
+<!-- # Plot -->
+
+```{r}
+#| label: fig-hai-wic-pre-post
+#| fig-cap: |
+#|      Comparison of antibody titres against emergent Influenza A/H3N2 pre and post-vaccination with a 2025/6 Northern Hemisphere Trivalent egg-based Influenza Vaccine. 
+#|      Distribution of neutralising antibody titres against Influenza A/H3N2 2025 isolates quantified by hemagglutination assay (A) and live virus microneutralisation (MN) assay (B) in sera collected before (pre) and after (post) Influenza vaccination in 2025/26. HAI are shown on a log2 scale with the geometric mean titre (x). MN are shown as the IC50 on a log10 scale with the median titre (◇) where IC50 = 50% inhibitory concentration of viral replication. P values shown are from paired, two-tailed Wilcoxon signed rank tests.
+#| fig-align: center
+#| fig-height: 8
+#| fig-width: 10.5        
+res_list$fig2a_wic_hai$gg + res_list$fig2b_wic_mn$gg + plot_layout(nrow=2,axis_titles = "collect") + plot_annotation(tag_levels = "A")
+```
+
+
+{{< pagebreak >}}
+
+## Comparison of serum neutralising antibodies against emergent Influenza A/H3N2 across age-risk groups 
+
+```{r}
+
+# NOTE:
+# Age groups are collapsed in the public dataset to reduce re-identification risk.
+# In the original data, some participants were assigned age-group labels that crossed interval boundaries.
+# Such cases are flagged for exclusion using the boolean column
+# `exclude_from_figure3_due_to_age_group_boundary`.
+
+df <- 
+  
+  nabs_public %>%
+  
+  filter(
+    study == "Legacy" |
+      study == "WIC" & age_group %in% c(">25-≤60") & exclude_from_figure3_due_to_age_group_boundary == F|
+      study == "CONSENSUS"
+  ) %>%
+  
+  mutate(
+    age_cohort = case_when(
+      study %in% c("Legacy") ~ "≤25",
+      study == "CONSENSUS" ~ "≥60",
+      study == "WIC" ~ ">25-<60",
+      TRUE ~ NA_character_   # optional default
+    ),
+    age_cohort = factor(
+      age_cohort,
+      levels = c("≤25", ">25-<60", "≥60"),
+      ordered = T
+    )
+  )
+comparisons <- list(c("≥60", "≤25"),
+                    c("≥60", ">25-<60"),
+                    c(">25-<60", "≤25"))
+
+# overal JT test 
+jt_results <- df %>% 
+  split(.$variant) %>% 
+  map(~ DescTools::JonckheereTerpstraTest(.x$ic50, .x$age_cohort,exact =T, nperm = 1000)) %>% 
+  imap(~ tidy(.x) %>% mutate(variant = .y)) %>% 
+  bind_rows() %>% 
+  select(variant, everything())
+
+
+## wilcox and median calculations, store in stat_test which will contain all results for this figure
+stat_test <- perform_statistical_test(df, age_cohort, ic50, variant, comparisons, paired=FALSE)
+
+# Apply FDR correction 
+stat_test$wilcoxon_test <- stat_test$wilcoxon_test %>% group_by(variant) %>% adjust_pvalue(method = "fdr") %>% ungroup()
+stat_test$wilcoxon_test <- stat_test$wilcoxon_test %>% 
+  mutate(
+      p.lab = format(round(p.adj, 3), nsmall = 3),
+      p.lab = gsub("0.000", "<0.001", p.lab)
+    )
+
+# chi test (if applicable)
+if(stat_test$chi_squared_test_flag){
+  stat_test$chi_test <- perform_chi_test(df, age_cohort, ic50, variant)$chi_test
+}
+
+# build plot annotation
+stat_test <- build_plot_annotation(stat_test, x_var = study, stratify_by = variant)
+
+# add clade info...
+stat_test$plot_annotation <- stat_test$plot_annotation  %>% 
+   # Add clade summary
+   left_join(.,clade_info,by = c("variant"="variant_label")) 
+gg <- plot_violin_with_stats(
+  df = df,
+  x_var = age_cohort,
+  pvalue_label = "p.lab",axis_title_x = "Age Group",
+  y_var = ic50,
+  colour_var = variant,
+  facet_var = variant,
+  df_stats = stat_test$plot_annotation,
+  manual_pal = manual.pal,
+  upper_floor = 10,
+  axis_text_sz = 29,
+  axis_title_sz = 34,
+  strip_text_sz = 28,
+  stat_pvalue_sz = 3.3
+)
+
+ gg <- gg+  ggh4x::facet_nested(. ~ summary+variant)
+
+# setup a tibble of the filtering and groups ##
+
+fc_comparisons <- set_up_fc_tbl(
+  groups_to_FC_col = "age_cohort",
+  groups = c("≤25", ">25-<60", "≥60"),
+  ic50_to_FC_vector = global_params$strainLabels[global_params$strainLabels%in%df$variant])
+
+# Compute fold change
+
+FC_results <- pmap(fc_comparisons, function(...) {
+
+  comparisons_test <- list(...)
+
+#browser()
+
+  df %>%
+
+    pivot_wider(
+
+      names_from = variant,
+
+      values_from = ic50
+
+    ) %>%
+
+  ## Filter to relevant comparisons
+
+    filter(if_any(
+
+      comparisons_test$groups_to_FC_col,~ .x %in% c(comparisons_test$group1, comparisons_test$group2)
+
+    )) %>%
+
+    ## Filter to non-NA values for variant of interest
+
+    filter(if_any(comparisons_test$ic50_to_FC, ~ !is.na(.x))) %>%
+
+    median_FC_boot(
+
+      cg = .,
+
+      groups_to_FC = c(comparisons_test$group1, comparisons_test$group2),
+
+      groups_to_FC_col = comparisons_test$groups_to_FC_col,
+
+      ic50_to_FC = comparisons_test$ic50_to_FC
+
+    )
+
+}, .parallel = FALSE, .progress = TRUE)
+
+ints <- bind_cols(fc_comparisons,
+
+                  bind_rows(lapply(FC_results, function(x) {
+
+                    x$int
+
+                  })))
+
+ints <- ints %>% 
+  # Add clade summary
+  left_join(.,clade_info %>% select(variant_label,summary),by = c("ic50_to_FC"="variant_label")) %>% 
+  rename(variant = ic50_to_FC) %>% 
+  relocate(summary,.after = variant)
+
+
+res_list[["fig3a"]] <- list(gg= gg, stats_test = stat_test, ints= ints, jt_results = jt_results)
+
+```
+
+```{r}
+#| label: fig-age-u25-25to60-o60
+#| fig-cap: |
+#|     Comparison of serum neutralising antibodies against emergent Influenza A/H3N2 across age-risk groups across three cohorts.
+#|     Distribution of neutralising antibody titres against Influenza A/H3N2 2025 isolates quantified by high-throughput live virus microneutralisation (MN) assay in sera collected prior to Inlufenza vaccination in 2025/26. MN are shown as the IC50 on a log10 scale with the median titre (◇) where IC50 = 50% inhibitory concentration of viral replication. P values shown are from Wilcoxon rank sum tests. 
+#| fig-align: center
+#| fig-height: 5
+#| fig-width: 10.5    
+gg
+```
+
+{{< pagebreak >}}
+
+## Comparison of NIPH immunised and residual sera
+ 
+<!-- # NIPH Immunised HAI data -->
+
+```{r}
+#| label: hai-niph-post-analysis
+
+gg <-
+  
+  niph_public %>%
+  filter(group == "post") %>% 
+
+  mutate(hai_titre = as.numeric(hai)) %>%
+  mutate(hai_titre = case_when(hai_titre == 0 ~ 2.5,
+                               TRUE ~ hai_titre)) %>%
+  ggplot(aes(
+    x = group,
+    y = hai_titre,
+    group = elig_study_id,
+    col = variant
+  )) +
+  
+  scale_y_continuous(
+    trans = "log2",
+    breaks = c(2.5, 16, 128, 1024),
+    labels = c("<10", "16", "128", "1024"),
+        limits = c(2.5,1024),
+    minor_breaks = c(32, 64, 256, 512),
+    expand = c(0.05, 1.5),
+    name = "HAI"
+  ) +
+  
+  geom_point(
+    shape = global_params$hai_shape,
+    alpha = global_params$alpha,
+    position = global_params$pd,
+    show.legend = FALSE
+  ) +
+  
+  scale_color_manual(values = manual.pal, drop = T)+
+  
+  ggh4x::facet_nested(. ~ summary+variant) +
+  #facet_grid(. ~ variant) +
+  stat_summary(
+    aes(group = NULL),
+    col = "black",
+    fun = function(z) {
+      2 ^ mean(log2(z))
+    },
+    shape = 4
+  ) +
+  labs(x = "Sampling Relative to Influenza Vaccination 25/26 Season\n(Northern Hemisphere)") +
+  theme_bw() +
+  theme(
+    axis.text.y = element_text(size = global_params$axis_text_sz / ggplot2::.pt),
+    
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      size = global_params$axis_text_sz / ggplot2::.pt
+    ),
+    
+    axis.title = element_text(size = global_params$axis_title_sz / ggplot2::.pt),
+    
+    strip.text = element_text(face = "bold",
+                              size = global_params$strip_text_sz / ggplot2::.pt),
+    
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    strip.background = element_blank(),
+    legend.position = "none",
+    plot.tag.position = c(0, 0.95),
+    plot.tag = element_text(face = "bold"),
+       plot.margin = margin(3, 0.5, 3, 3), # top, right, bottom, left in 'pt'
+      
+      
+     panel.spacing.x = unit(0.3, "lines"),
+     panel.spacing.y = unit(0.8, "lines")
+  )
+
+## Medians 
+median_titre <-
+  niph_public %>%
+  filter(group == "post") %>% 
+  mutate(hai_titre = as.numeric(hai)) %>%
+  mutate(hai_titre = case_when(hai_titre == 0 ~ 2.5,
+                               TRUE ~ hai_titre)) %>%
+  ## 8 viruses and 2 timepoints, so a complete case has 16 rows ##
+  ## use complete cases so can performed paired stats ##
+  group_by(elig_study_id) %>%
+  filter(n() == 3) %>%
+  ungroup() %>%
+  group_by(variant,group) %>%
+  summarise(#median = median(hai_titre),
+            gmt = 2 ^ mean(log2(hai_titre)),
+            gsd = 2 ^ sd(log2(hai_titre)),
+            min_hai = min(hai_titre,na.rm = T),
+            max_hai = max(hai_titre,na.rm = T)) %>% 
+  pivot_wider(id_cols = variant,
+              names_from = group,
+              values_from = c(gmt,gsd,min_hai,max_hai)) %>% 
+  mutate(range = paste0(min_hai_post,"-",max_hai_post )) %>% 
+  rename(
+    #"Median titre post-vaccine" = median_post,
+        "GMT post-vaccine" = gmt_post,
+        "Geometric SD post-vaccine" = gsd_post) %>% 
+  mutate(assay = "HAI")
+
+# combine stat output 
+res_list[["fig4a_niph_hai"]] <- list(gg = gg, 
+                                    stat_test = list(median_titre = median_titre))
+
+```
+
+<!-- # NIPH Immunised MNA data -->
+
+```{r}
+#| label: mn-niph-post-analysis
+
+gg <-
+  
+  niph_public %>%
+  filter(group == "post") %>% 
+
+  mutate(mn_titre = as.numeric(mn)) %>%
+  mutate(mn_titre = case_when(mn_titre == 0 ~ 2.5,
+                               TRUE ~ mn_titre)) %>%
+  ggplot(aes(
+    x = group,
+    y = mn_titre,
+    group = elig_study_id,
+    col = variant
+  )) +
+  
+  scale_y_continuous(
+    trans = "log2",
+    breaks = c(2.5, 16, 128, 1024),
+    labels = c("<10", "16", "128", "1024"),
+    limits = c(2.5,1024),
+    minor_breaks = c(32, 64, 256, 512),
+    expand = c(0.05, 1.5),
+    name = "Low-throughput MN"
+  ) +
+  
+  geom_point(
+    shape = global_params$hai_shape,
+    alpha = global_params$alpha,
+    position = global_params$pd,
+    show.legend = FALSE
+  ) +
+  
+  scale_color_manual(values = manual.pal, drop = T)+
+  
+  ggh4x::facet_nested(. ~ summary+variant) +
+  #facet_grid(. ~ variant) +
+  stat_summary(
+    aes(group = NULL),
+    col = "black",
+    fun = function(z) {
+      2 ^ mean(log2(z))
+    },
+    shape = 4
+  ) +
+  #theme_bw(base_size = basesize) +
+  labs(x = "Sampling Relative to Influenza Vaccination 25/26 Season\n(Northern Hemisphere)") +
+  #theme(panel.grid.major.x = element_blank())
+  theme_bw() +
+  theme(
+    axis.text.y = element_text(size = global_params$axis_text_sz / ggplot2::.pt),
+    
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      size = global_params$axis_text_sz / ggplot2::.pt
+    ),
+    
+    axis.title = element_text(size = global_params$axis_title_sz / ggplot2::.pt),
+    
+    strip.text = element_text(face = "bold",
+                              size = global_params$strip_text_sz / ggplot2::.pt),
+    
+    #strip.clip = "off",
+    
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    strip.background = element_blank(),
+    legend.position = "none",
+    plot.tag.position = c(0, 0.95),
+    plot.tag = element_text(face = "bold"),
+     plot.margin = margin(3, 0.5, 3, 3), # top, right, bottom, left in 'pt'
+      
+      
+     panel.spacing.x = unit(0.3, "lines"),
+     panel.spacing.y = unit(0.8, "lines")
+  )
+
+## Medians 
+median_titre <-
+  niph_public %>%
+  filter(group == "post") %>% 
+  mutate(mn_titre = as.numeric(mn)) %>%
+  mutate(mn_titre = case_when(mn_titre == 0 ~ 2.5,
+                               TRUE ~ mn_titre)) %>%
+  ## 8 viruses and 2 timepoints, so a complete case has 16 rows ##
+  ## use complete cases so can performed paired stats ##
+  group_by(elig_study_id) %>%
+  filter(n() == 3) %>%
+  ungroup() %>%
+  group_by(variant,group) %>%
+  summarise(#median = median(mn_titre),
+            gmt = 2 ^ mean(log2(mn_titre)),
+            gsd = 2 ^ sd(log2(mn_titre)),
+            min_mn = min(mn_titre,na.rm = T),
+            max_mn = max(mn_titre,na.rm = T)) %>% 
+  pivot_wider(id_cols = variant,
+              names_from = group,
+              values_from = c(gmt,gsd,min_mn,max_mn)) %>% 
+  mutate(range = paste0(min_mn_post,"-",max_mn_post )) %>% 
+  rename(
+    #"Median titre post-vaccine" = median_post,
+        "GMT post-vaccine" = gmt_post,
+        "Geometric SD post-vaccine" = gsd_post) %>% 
+  mutate(assay = "MN")
+
+# combine stat output 
+res_list[["fig4b_niph_mn"]] <- list(gg = gg, 
+                                    stat_test = list(median_titre = median_titre))
+
+```
+
+<!-- # NIPH MNA data by age group -->
+
+```{r}
+#| label: mn-niph-pre-analysis
+
+df <- 
+  niph_public %>%
+  filter(group == "pre") %>%
+  mutate(group = droplevels(factor(age_group))) %>% 
+  mutate(mn_titre = as.numeric(mn))
+gg <-
+  
+  df %>% 
+  
+  mutate(mn_titre = case_when(mn_titre < 10 ~ 2.5,
+                              TRUE ~ mn_titre)) %>% 
+
+  ggplot(aes(
+    x = group,
+    y = mn_titre,
+    group = elig_study_id,
+    col = variant
+  )) +
+  
+  scale_y_continuous(
+    trans = "log2",
+    breaks = c(2.5, 16, 128, 1024),
+    labels = c("<10", "16", "128", "1024"),
+    minor_breaks = c(32, 64, 256, 512),
+    expand = c(0.05, 1.3),
+    name = "Low-throughput MN"
+  ) +
+  
+  geom_point(
+    shape = global_params$hai_shape,
+    alpha = global_params$alpha,
+    position = global_params$pd,
+    show.legend = FALSE
+  ) +
+  
+  scale_color_manual(values = manual.pal, drop = T)+
+  
+  ggh4x::facet_nested(. ~ summary+variant) +
+  #facet_grid(. ~ variant) +
+  stat_summary(
+    aes(group = NULL),
+    col = "black",
+    fun = function(z) {
+      2 ^ mean(log2(z))
+    },
+    shape = 4
+  ) +
+  #theme_bw(base_size = basesize) +
+  labs(x = "Age Group") +
+  #theme(panel.grid.major.x = element_blank())
+  theme_bw() +
+  theme(
+    axis.text.y = element_text(size = global_params$axis_text_sz / ggplot2::.pt),
+    
+    axis.text.x = element_text(
+      angle = 45,
+      hjust = 1,
+      size = global_params$axis_text_sz / ggplot2::.pt
+    ),
+    
+    axis.title = element_text(size = global_params$axis_title_sz / ggplot2::.pt),
+    
+    strip.text = element_text(face = "bold",
+                              size = global_params$strip_text_sz / ggplot2::.pt),
+    
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    strip.background = element_blank(),
+    legend.position = "none",
+    plot.tag.position = c(0, 0.95),
+    plot.tag = element_text(face = "bold"),
+     plot.margin = margin(3, 0.5, 3, 3), # top, right, bottom, left in 'pt'
+      
+      
+     panel.spacing.x = unit(0.3, "lines"),
+     panel.spacing.y = unit(0.8, "lines")
+  )
+
+## Medians 
+median_titre <-
+  df %>% 
+  group_by(variant,group) %>%
+  summarise(#median = median(mn_titre),
+            gmt = 2 ^ mean(log2(mn_titre)),
+            gsd = 2 ^ sd(log2(mn_titre)),
+            min_mn = min(mn_titre,na.rm = T),
+            max_mn = max(mn_titre,na.rm = T)) %>% 
+  mutate(Range = paste0(min_mn,"-",max_mn)) %>% 
+  rename(
+    "Age group" = group,
+    #"Median titre pre-vaccine" = median,
+    "GMT pre-vaccine" = gmt,
+    "Geometric SD pre-vaccine" = gsd) %>% 
+  mutate(assay = "MN")
+
+## calculate stats ##
+panel_mn_p <- df %>% 
+  group_by(variant) %>%
+  arrange(elig_study_id, .by_group = T) %>%
+  rstatix::pairwise_wilcox_test(mn_titre ~ group,
+                                p.adjust.method = "none",
+                                paired = F) 
+
+## Apply FDR correction 
+panel_mn_p <- 
+  panel_mn_p %>%
+  group_by(variant) %>%
+  adjust_pvalue(method = "fdr") %>% 
+  ungroup()
+
+## ready stats to add to plot ##
+panel_mn_p <- 
+  panel_mn_p %>%
+  ## round P values for plotting ##
+  mutate(
+    p_label = format(round(p.adj, 3), nsmall = 3),
+    p_label = gsub("0.000", "<0.001", p_label)
+  ) %>%
+  mutate(p_label = str_replace(p_label, pattern = "e", replacement = "×10<sup>")) %>%
+  mutate(p_label = str_replace(p_label, pattern = "-0", replacement = "-")) %>%
+  ## add x and y coordinates ##
+  rstatix::add_x_position() %>%
+  mutate(y.position = 12) %>%
+  ## calculate middle of bracket ##
+  mutate(x = xmin + (xmax - xmin) / 2) %>%
+  left_join(., clade_info, by = c("variant" = "variant_label"))
+
+gg <- gg + ggpubr::stat_pvalue_manual(
+  panel_mn_p,
+  label = "p_label",
+  y.position = "y.position",
+  # can also be numeric or a column
+  tip.length = 0.01,
+  step.increase = 0.15,
+  step.group.by = "variant",
+  # the x-axis grouping
+  facet.by = "variant",
+  # ensures p-values are applied per facet
+  size = 3.3)
+
+# combine stat output 
+res_list[["fig4c_niph_mn_age_groups"]] <- list(gg = gg, 
+                                    stat_test = list(median_titre = median_titre))
+
+dsgn <- "AAABBB
+         AAABBB
+         CCC###
+         CCC###
+         CCC###"
+
+```
+
+```{r}
+#| label: fig-niph
+#| fig-cap: |
+#|      Comparison of antibody titres against emergent Influenza A/H3N2 in NIPH immunised and residual sera. 
+#|      Distribution of neutralising antibody titres against Influenza A/H3N2 2025 isolates quantified by hemagglutination assay (A) and live virus microneutralisation (MN) assay (B, C) in sera collected after (post) Influenza vaccination in 2025/26 (A, B) and by age group in non-immunised individuals (C). HAI and MN are shown on a log2 scale with the geometric mean titre (x).
+#| fig-align: center
+#| fig-height: 8
+#| fig-width: 8.4
+
+res_list$fig4a_niph_hai$gg + res_list$fig4b_niph_mn$gg + res_list$fig4c_niph_mn_age_groups$gg + plot_layout(design = dsgn,axis_titles = "collect") + plot_annotation(tag_levels = "A")
+```
+{{< pagebreak >}}
+
+
+# Supplemental Materials
+
+<!-- # Table paired HAI -->
+
+```{r}
+#| label: supptbl-stats-fig2a
+#| fig-env: supptbl
+#| tbl-cap: "Table S1: GMT and fold-changes in HAI induced by Influenza Vaccination in 2025/26"
+
+knitr::kable(format = "pandoc",
+             digits = c(Inf,Inf,2,2,2,2,2,Inf),
+  res_list$fig2a_wic_hai$res %>%
+    dplyr::select(
+      "Strain" = variant,
+      "Clade" = summary,
+      starts_with("GMT"),
+      starts_with("Paired"),
+      starts_with("95"),
+      p = p_label
+    )
+)
+
+```
+{{< pagebreak >}}
+
+<!-- # Table paired MN  -->
+
+```{r}
+#| label: supptbl-stats-fig2b
+#| fig-env: supptbl
+#| tbl-cap: "Table S2: Median live virus microneutralisation (MN) assay titres and fold-changes induced by Influenza Vaccination in 2025/26"
+knitr::kable(
+  digits = 2,
+  res_list$fig2b_wic_mn$res %>%
+    #left_join(.,res_list$fig2b_wic_mn$stats_test$plot_annotation %>% select(variant,p.lab)) %>% 
+    left_join(.,res_list$fig2b_wic_mn$stats_test$wilcoxon_test) %>% 
+    # Remove new lines from variant names
+    mutate(
+      variant = factor(
+        variant,
+        levels = global_params$strainLabels,
+        labels = global_params$variant_names_hai
+      )
+    ) %>%
+    select(
+      "Strain" = variant,
+      "Clade" = summary,
+      "Median MN titre pre-vaccine (IC50)" = denom_median,
+      "Median MN titre post-vaccine (IC50)" = num_median,
+      "Paired Fold Change [post/pre]" = Fold_ic50,
+      "95% CI lower" = lower_ci,
+      "95% CI upper" = upper_ci,
+      "P" = p.lab
+    )
+)
+```
+{{< pagebreak >}}
+
+<!-- # Table unpaired MN age-risk groups  -->
+
+```{r}
+#| label: supptbl-stats-fig3
+#| fig-env: supptbl
+#| tbl-cap: "Table S3: Fold-changes in live virus microneutralisation (MN) assay titres against A/H3N2 strains by age-risk group"
+
+bind_rows(
+  res_list$fig3a$ints %>% 
+  filter(group1 == "≤25" & group2 %in% c(">25-<60","≥60")) %>% arrange(desc(group1)),
+res_list$fig3a$ints %>% 
+  filter(group1 == ">25-<60" & group2 == "≥60") %>% arrange(desc(group1))) %>% 
+  left_join(.,res_list$fig3a$stats_test$wilcoxon_test %>% select(variant,group1,group2,p,p.lab)) %>% 
+  mutate(variant = gsub("\n","",variant),
+         group1_median = case_when(group1 == "≤25" ~ `median_≤25`,
+                                   group1 == ">25-<60" ~ `median_>25-<60`),
+         group2_median = case_when(group2 == "≥60" ~ `median_≥60`,
+                                   group2 == ">25-<60" ~ `median_>25-<60`)) %>% 
+  group_by(variant) %>% 
+  select(
+      "Strain" = variant,
+      "Clade" = summary,
+      "Group 1" = group1,
+      "Group 2" = group2,
+      "Median Group 1" = group1_median,
+      "Median Group 2" = group2_median,
+      "Fold Change [Group 2/ Group1]" = .estimate,
+      "95% CI lower" = .lower,
+      "95% CI upper" = .upper,
+      "P" = p.lab
+    ) %>% 
+  knitr::kable(format = "pandoc",
+             digits = c(Inf,Inf,Inf,2,2,2,2,2,2,Inf))
+
+
+# Table for median and IQR by group/variant
+res_list$fig3a$stats_test$median_titer %>% 
+  mutate(variant = gsub("\n","",variant),
+         iqr = paste0(round(lower_value,2),"-",round(upper_value,2))) %>% 
+      select(Strain=variant,"Age Group" = age_cohort, "Median IC50"=median_value,"IQR IC50"=iqr) %>% 
+  knitr::kable(format = "pandoc")
+
+
+```
+
+{{< pagebreak >}}
+
+<!-- # Table NIPH post vaccine   -->
+
+```{r}
+#| label: supptbl-stats-fig4
+#| fig-env: supptbl
+#| tbl-cap: "Table S4: Average HAI and live virus microneutralisation (MN) titres in NIPH cohort induced by Influenza Vaccination in 2025/26"
+
+bind_rows(
+  res_list$fig4a_niph_hai$stat_test$median_titre,
+    res_list$fig4b_niph_mn$stat_test$median_titre) %>% 
+  left_join(clade_info %>% select(variant = variant_label,summary)) %>% 
+  mutate(variant = gsub("\n","",variant)) %>% 
+  group_by(variant) %>% 
+  select(
+      "Strain" = variant,
+      "Clade" = summary,
+      "Assay" = assay,
+      everything()
+    ) %>% 
+  knitr::kable(format = "pandoc",
+             digits = c(Inf,Inf,Inf,2,2))
+```
+
+<!-- # Table NIPH residual   -->
+
+```{r}
+#| label: supptbl-stats-fig4c
+#| fig-env: supptbl
+#| tbl-cap: "Table S5: Average live virus microneutralisation (MN) titres in NIPH cohort by age-group"
+
+res_list$fig4c_niph_mn_age_groups$stat_test$median_titre %>% 
+  left_join(clade_info %>% select(variant = variant_label,summary)) %>% 
+  mutate(variant = gsub("\n","",variant)) %>% 
+  group_by(variant) %>% 
+  select(
+      "Strain" = variant,
+      "Clade" = summary,
+      "Assay" = assay,
+      everything()
+    ) %>% 
+  knitr::kable(format = "pandoc",
+             digits = c(Inf,Inf,Inf,Inf,2,2))
+```
+
