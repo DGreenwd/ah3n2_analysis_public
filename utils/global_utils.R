@@ -5,7 +5,7 @@ library(stringr)
 library(ggplot2)
 library(ggpubr)
 library(ggforce)
-library(chronogram)
+#library(chronogram)
 library(gtsummary)
 library(gt)
 library(rstatix)
@@ -150,6 +150,8 @@ perform_statistical_test <- function(df, x_var, y_var, stratify_by,
     group_by(!!stratify_by_q, !!x_var_q) %>%
     summarise(
       median_value = median(!!y_var_q, na.rm = TRUE),
+      lower_value = quantile(!!y_var_q,probs = 0.25, na.rm = TRUE),
+      upper_value = quantile(!!y_var_q,probs = 0.75,  na.rm = TRUE),
       .groups = "drop"
     ) %>% 
     
